@@ -13,15 +13,58 @@ from aisframe.bitregistry.narratives import cut_narratives
 from aisframe.bitregistry.registry import discover_faults
 from aisframe.fields.decoder import decode_common
 from aisframe.fields.field_registry_lexicon import export_flat, registry_stats
+from aisframe.fields.mmsi_guard import (
+    POLICY_CODE,
+    POLICY_LABEL,
+    inspect_frame,
+    mmsi_field_row,
+    reject_message,
+)
 from aisframe.ingest.pipeline import IngestPipeline
 from aisframe.ingest.validators import validate_source_name, validate_text_bulk
-from aisframe.settings import SESSION_COOKIE, repo_root
+from aisframe.settings import SESSION_COOKIE, fixtures_dir, repo_root
 from aisframe.store.repos import IngestRepo, MessageRepo, SlotRepo, TrackRepo
 from aisframe.timeline.plot_policy import evaluate_plot_queue
 from aisframe.timeline.tracks import TrackBook, TrackPoint
 from aisframe.armoring.pipeline import armor_pipeline
 from aisframe.vdm.parser import parse_vdm_line
 from aisframe.vdm.reassembler import VdmReassembler
+
+
+def mmsi_policy() -> dict:
+    return {
+        "policy": POLICY_LABEL,
+        "policy_code": POLICY_CODE,
+        "field": mmsi_field_row(),
+        "rules": [
+            "MMSI 三十比特场不足即当场无状态硬拒",
+            "正式航迹册零增，草稿廊不收坏电文载荷",
+            "仅累计截断拒译数，待岸台重收合规帧",
+            "截断口径不与草稿留证口径混用",
+        ],
+    }
+
+
+def _load_mmsi_03_truncated() -> dict | None:
+    """从样本 AIS-MMS-03 中取第一条 MMSI 位长不足的帧。"""
+    path = fixtures_dir() / "ais_mms_03.txt"
+    if not path.is_file():
+        return None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parsed = parse_vdm_line(line)
+        if parsed is None:
+            continue
+        verdict = inspect_frame(parsed.payload, parsed.fill_bits, None)
+        if verdict["reason"] == "mmsi_trunc":
+            return {
+                "line": line,
+                "armored": parsed.payload,
+                "fill_bits": parsed.fill_bits,
+            }
+    return None
 
 
 def create_app() -> FastAPI:
@@ -62,7 +105,48 @@ def create_app() -> FastAPI:
 
     @app.get("/api/fields/registry")
     def fields_registry(profile: dict = Depends(require_operator), limit: int = 40):
-        return {"ok": True, "stats": registry_stats(), "items": export_flat(limit)}
+        return {
+            "ok": True,
+            "stats": registry_stats(),
+            "guard": mmsi_policy(),
+            "items": export_flat(limit),
+        }
+
+    @app.get("/api/fields/mmsi-policy")
+    def mmsi_policy_route(profile: dict = Depends(require_operator)):
+        return {"ok": True, **mmsi_policy()}
+
+    @app.post("/api/fields/mmsi-probe")
+    async def fields_mmsi_probe(
+        armored: str = Form(""),
+        fill_bits: int = Form(0),
+        message_type: int | None = Form(None),
+        profile: dict = Depends(require_operator),
+    ):
+        """比特场登记页对照：给定装甲串，报告 MMSI 三十比特场实有位长。"""
+        verdict = inspect_frame(armored, fill_bits, message_type)
+        return {
+            "ok": True,
+            "verdict": verdict,
+            "display_green": bool(verdict["ok"]),
+            "reject_message": "" if verdict["ok"] else reject_message(verdict),
+        }
+
+    @app.get("/api/fields/mmsi-probe")
+    def fields_mmsi_probe_sample(profile: dict = Depends(require_operator)):
+        """用样本 AIS-MMS-03 的截断帧做位长对照（无需手填装甲串）。"""
+        sample = _load_mmsi_03_truncated()
+        if sample is None:
+            return {"ok": False, "message": "样本 AIS-MMS-03 缺失"}
+        verdict = inspect_frame(sample["armored"], sample["fill_bits"], 1)
+        return {
+            "ok": True,
+            "sample": "AIS-MMS-03",
+            "line": sample["line"],
+            "verdict": verdict,
+            "display_green": bool(verdict["ok"]),
+            "reject_message": "" if verdict["ok"] else reject_message(verdict),
+        }
 
     @app.get("/api/ingest/jobs")
     def ingest_jobs(profile: dict = Depends(require_operator)):
@@ -108,8 +192,21 @@ def create_app() -> FastAPI:
         armor = armor_pipeline(line, parsed.payload, strict_crc=strict_crc)
         if not armor.ok:
             return {"ok": False, "message": armor.message}
-        decoded = decode_common(armor.payload)
-        return {"ok": True, "decoded": decoded, "fill_report": armor.fill_report}
+        # 单行预览同样走甲路径闸门，截断帧结构化硬拒而非抛异常。
+        verdict = inspect_frame(parsed.payload, parsed.fill_bits, None)
+        if not verdict["ok"]:
+            return {
+                "ok": False,
+                "message": reject_message(verdict),
+                "verdict": verdict,
+                "display_green": False,
+            }
+        try:
+            decoded = decode_common(armor.payload)
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc), "display_green": False}
+        return {"ok": True, "decoded": decoded, "fill_report": armor.fill_report,
+                "verdict": verdict, "display_green": True}
 
     @app.post("/api/vdm/reassemble-demo")
     async def reassemble_demo(

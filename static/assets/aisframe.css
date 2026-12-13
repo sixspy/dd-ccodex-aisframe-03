@@ -54,3 +54,6 @@ table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 th, td { border-bottom: 1px solid rgba(255,255,255,0.1); padding: 0.35rem 0.4rem; text-align: left; }
 .login-box { max-width: 360px; margin: 4rem auto; }
 .login-box label { display: block; margin: 0.5rem 0 0.2rem; }
+.trunc { color: #ff8f8f; font-weight: 600; }
+.guard-panel { border-left: 3px solid var(--accent); padding-left: 0.6rem; margin-bottom: 0.75rem; }
+.probe-box { border: 1px dashed rgba(255,255,255,0.25); border-radius: 8px; padding: 0.6rem; margin-bottom: 0.75rem; }

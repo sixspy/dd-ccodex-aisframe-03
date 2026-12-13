@@ -45,7 +45,15 @@ pytest -q
 python scripts/count_loc.py
 ```
 
-夹具：`fixtures/vdm_samples.txt`（样例 VDM 行）、`fixtures/seed.json`（冷启动时隙与航迹）。
+夹具：`fixtures/vdm_samples.txt`（样例 VDM 行）、`fixtures/seed.json`（冷启动时隙与航迹）、
+`fixtures/ais_mms_03.txt`（切口 03 船舶 MMSI 比特截断样本 AIS-MMS-03）。
+
+## 切口 03 · 船舶 MMSI 比特截断口径
+
+选定 **甲路径 · 无状态硬拒**：MMSI 三十比特场不足的电文当场拒纳 ——
+不落解码册、不占时隙、不进航迹草稿层与正式航迹册，草稿廊不存坏电文载荷，
+仅累计截断拒译数待岸台重收合规帧。乙路径（截断字节留证草稿廊并派生修订帧）
+不启用，两路口径不得混用。验证：`tests/test_mmsi_trunc.py`。
 
 ## 与姊妹母仓差异
 

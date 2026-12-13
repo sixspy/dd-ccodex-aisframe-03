@@ -11,6 +11,17 @@ class BitReader:
     def bitpos(self) -> int:
         return self._bitpos
 
+    @property
+    def total_bits(self) -> int:
+        return len(self._bytes) * 8
+
+    @property
+    def remaining_bits(self) -> int:
+        return max(0, self.total_bits - self._bitpos)
+
+    def has_bits(self, width: int) -> bool:
+        return self.remaining_bits >= width
+
     def read_unsigned(self, width: int) -> int:
         if width <= 0:
             raise ValueError("宽度须为正")

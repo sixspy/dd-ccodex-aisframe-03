@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS ingest_jobs (
     line_count INTEGER NOT NULL,
     ok_count INTEGER NOT NULL,
     fail_count INTEGER NOT NULL,
+    trunc_reject_count INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (operator_id) REFERENCES operators(id)
 );

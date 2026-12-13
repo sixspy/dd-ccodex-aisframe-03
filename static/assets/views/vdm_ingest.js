@@ -29,9 +29,16 @@ export const VdmIngestView = {
       fd.append("file", file);
       const res = await fetch("/api/ingest/upload", { method: "POST", body: fd, credentials: "include" });
       const data = await res.json();
-      this.uploadMsg = data.ok
-        ? `作业 ${data.outcome.job_key} 成功 ${data.outcome.ok_count} 失败 ${data.outcome.fail_count}`
-        : data.message || "上传失败";
+      if (data.ok) {
+        const o = data.outcome;
+        const rejected =
+          o.mmsi_trunc_reject_count + o.payload_short_reject_count + o.mmsi_value_reject_count;
+        this.uploadMsg =
+          `作业 ${o.job_key} 成功 ${o.ok_count} 失败 ${o.fail_count}` +
+          ` · 截断拒译 ${rejected} · 草稿增 ${o.draft_written} · 正式增 ${o.formal_written}`;
+      } else {
+        this.uploadMsg = data.message || "上传失败";
+      }
       await this.refresh();
     },
   },
@@ -54,10 +61,11 @@ export const VdmIngestView = {
       <div>
         <h3 style="margin-top:0">近期作业</h3>
         <table>
-          <thead><tr><th>作业</th><th>行</th><th>成</th><th>败</th></tr></thead>
+          <thead><tr><th>作业</th><th>行</th><th>成</th><th>败</th><th>截断拒译</th></tr></thead>
           <tbody>
             <tr v-for="j in jobs" :key="j.job_key">
-              <td>{{ j.job_key }}</td><td>{{ j.line_count }}</td><td>{{ j.ok_count }}</td><td>{{ j.fail_count }}</td>
+              <td>{{ j.job_key }}</td><td>{{ j.line_count }}</td><td>{{ j.ok_count }}</td>
+              <td>{{ j.fail_count }}</td><td>{{ j.trunc_reject_count }}</td>
             </tr>
           </tbody>
         </table>

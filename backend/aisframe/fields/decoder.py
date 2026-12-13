@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from aisframe.fields.bit_reader import BitReader
+from aisframe.fields.mmsi_guard import is_plausible_vessel_mmsi
 
 REGISTERED_TYPES = {1, 2, 3, 4, 5, 18, 19, 21, 24}
 
 
 def decode_common(payload: bytes) -> dict:
     reader = BitReader(payload)
+    if not reader.has_bits(38):
+        raise ValueError("MMSI 比特场不足 38 比特，拒绝硬解")
     msg_type = reader.read_unsigned(6)
     repeat = reader.read_unsigned(2)
     mmsi = reader.read_unsigned(30)
@@ -16,17 +19,22 @@ def decode_common(payload: bytes) -> dict:
         "repeat_indicator": repeat,
         "mmsi": mmsi,
         "registered_type": msg_type in REGISTERED_TYPES,
+        "payload_bits": reader.total_bits,
     }
-    if msg_type in (1, 2, 3):
-        body.update(_decode_class_a_position(reader))
-    elif msg_type == 5:
-        body.update(_decode_static_voyage(reader))
-    elif msg_type in (18, 19):
-        body.update(_decode_class_b_position(reader))
-    elif msg_type == 4:
-        body.update(_decode_base_station(reader))
-    else:
-        body["note"] = "未展开的消息体"
+    try:
+        if msg_type in (1, 2, 3):
+            body.update(_decode_class_a_position(reader))
+        elif msg_type == 5:
+            body.update(_decode_static_voyage(reader))
+        elif msg_type in (18, 19):
+            body.update(_decode_class_b_position(reader))
+        elif msg_type == 4:
+            body.update(_decode_base_station(reader))
+        else:
+            body["note"] = "未展开的消息体"
+    except IndexError:
+        body["note"] = "消息体截断，未展开"
+        body["body_truncated"] = True
     return body
 
 
@@ -144,9 +152,12 @@ def validate_ranges(decoded: dict, strict: bool = True) -> list[str]:
         issues.append("航速下溢")
     if not decoded.get("registered_type", True):
         issues.append("消息类型未登记")
+    if decoded.get("body_truncated"):
+        issues.append("消息体截断")
     mmsi = decoded.get("mmsi")
-    if mmsi is not None and mmsi < 100000000:
-        issues.append("MMSI 可疑截断")
+    if decoded.get("message_type") in (1, 2, 3, 5, 18, 19, 24):
+        if not is_plausible_vessel_mmsi(mmsi):
+            issues.append("MMSI 可疑截断")
     if strict:
         return issues
     return []

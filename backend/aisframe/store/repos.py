@@ -65,22 +65,30 @@ class IngestRepo:
 
     def create_job(self, operator_id: int, source_name: str) -> str:
         key = uuid.uuid4().hex[:12]
-        conn = self.store.connect()
-        conn.execute(
-            """INSERT INTO ingest_jobs(job_key,operator_id,source_name,line_count,ok_count,fail_count,created_at)
-               VALUES (?,?,?,0,0,0,?)""",
-            (key, operator_id, source_name, _utc_now()),
-        )
-        conn.commit()
+        with self.store.transaction() as conn:
+            conn.execute(
+                """INSERT INTO ingest_jobs(job_key,operator_id,source_name,line_count,ok_count,fail_count,created_at)
+                   VALUES (?,?,?,0,0,0,?)""",
+                (key, operator_id, source_name, _utc_now()),
+            )
+            conn.commit()
         return key
 
-    def finish_job(self, job_key: str, line_count: int, ok_count: int, fail_count: int) -> None:
-        conn = self.store.connect()
-        conn.execute(
-            """UPDATE ingest_jobs SET line_count=?, ok_count=?, fail_count=? WHERE job_key=?""",
-            (line_count, ok_count, fail_count, job_key),
-        )
-        conn.commit()
+    def finish_job(
+        self,
+        job_key: str,
+        line_count: int,
+        ok_count: int,
+        fail_count: int,
+        trunc_reject_count: int = 0,
+    ) -> None:
+        with self.store.transaction() as conn:
+            conn.execute(
+                """UPDATE ingest_jobs SET line_count=?, ok_count=?, fail_count=?,
+                   trunc_reject_count=? WHERE job_key=?""",
+                (line_count, ok_count, fail_count, trunc_reject_count, job_key),
+            )
+            conn.commit()
 
     def job_detail(self, job_key: str) -> dict | None:
         conn = self.store.connect()
@@ -113,28 +121,30 @@ class MessageRepo:
         decoded: dict,
         status: str,
     ) -> None:
-        conn = self.store.connect()
-        job_id = None
-        if job_key:
-            row = conn.execute("SELECT id FROM ingest_jobs WHERE job_key=?", (job_key,)).fetchone()
-            if row:
-                job_id = int(row["id"])
-        conn.execute(
-            """INSERT INTO vdm_messages(job_id,seq_key,channel,message_type,mmsi,payload_hex,decode_json,status,created_at)
-               VALUES (?,?,?,?,?,?,?,?,?)""",
-            (
-                job_id,
-                seq_key,
-                channel,
-                message_type,
-                mmsi,
-                payload.hex(),
-                json.dumps(decoded, ensure_ascii=False),
-                status,
-                _utc_now(),
-            ),
-        )
-        conn.commit()
+        with self.store.transaction() as conn:
+            job_id = None
+            if job_key:
+                row = conn.execute(
+                    "SELECT id FROM ingest_jobs WHERE job_key=?", (job_key,)
+                ).fetchone()
+                if row:
+                    job_id = int(row["id"])
+            conn.execute(
+                """INSERT INTO vdm_messages(job_id,seq_key,channel,message_type,mmsi,payload_hex,decode_json,status,created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (
+                    job_id,
+                    seq_key,
+                    channel,
+                    message_type,
+                    mmsi,
+                    payload.hex(),
+                    json.dumps(decoded, ensure_ascii=False),
+                    status,
+                    _utc_now(),
+                ),
+            )
+            conn.commit()
 
     def list_recent(self, limit: int = 30) -> list[dict]:
         conn = self.store.connect()
@@ -150,15 +160,15 @@ class SlotRepo:
         self.store = store
 
     def upsert(self, slot_key: str, mmsi: int, message_type: int, status: str) -> None:
-        conn = self.store.connect()
-        conn.execute(
-            """INSERT INTO slot_rows(slot_key,mmsi,message_type,status,updated_at)
-               VALUES (?,?,?,?,?)
-               ON CONFLICT(slot_key) DO UPDATE SET mmsi=excluded.mmsi, message_type=excluded.message_type,
-               status=excluded.status, updated_at=excluded.updated_at""",
-            (slot_key, mmsi, message_type, status, _utc_now()),
-        )
-        conn.commit()
+        with self.store.transaction() as conn:
+            conn.execute(
+                """INSERT INTO slot_rows(slot_key,mmsi,message_type,status,updated_at)
+                   VALUES (?,?,?,?,?)
+                   ON CONFLICT(slot_key) DO UPDATE SET mmsi=excluded.mmsi, message_type=excluded.message_type,
+                   status=excluded.status, updated_at=excluded.updated_at""",
+                (slot_key, mmsi, message_type, status, _utc_now()),
+            )
+            conn.commit()
 
     def list_all(self, limit: int = 80) -> list[dict]:
         conn = self.store.connect()
@@ -183,13 +193,13 @@ class TrackRepo:
         cog_deg: float | None,
         utc_label: str,
     ) -> None:
-        conn = self.store.connect()
-        conn.execute(
-            """INSERT INTO track_points(mmsi,layer,latitude,longitude,sog_knots,cog_deg,utc_label,created_at)
-               VALUES (?,?,?,?,?,?,?,?)""",
-            (mmsi, layer, latitude, longitude, sog_knots, cog_deg, utc_label, _utc_now()),
-        )
-        conn.commit()
+        with self.store.transaction() as conn:
+            conn.execute(
+                """INSERT INTO track_points(mmsi,layer,latitude,longitude,sog_knots,cog_deg,utc_label,created_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (mmsi, layer, latitude, longitude, sog_knots, cog_deg, utc_label, _utc_now()),
+            )
+            conn.commit()
 
     def list_by_layer(self, layer: str, limit: int = 100) -> list[dict]:
         conn = self.store.connect()

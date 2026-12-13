@@ -3034,6 +3034,13 @@ def lookup(field_key: str) -> dict | None:
     return None
 
 
+def registry_with_guard() -> list[dict]:
+    """登记表首行插入船舶 MMSI 三十比特场（切口 03 的对照行）。"""
+    from aisframe.fields.mmsi_guard import mmsi_field_row
+
+    return [mmsi_field_row()] + list(FIELD_ROWS)
+
+
 def by_message_type(message_type: int) -> list[dict]:
     return [row for row in FIELD_ROWS if int(row["message_type"]) == int(message_type)]
 
@@ -3041,14 +3048,15 @@ def by_message_type(message_type: int) -> list[dict]:
 def registry_stats() -> dict:
     bands = {row["registry_band"] for row in FIELD_ROWS}
     return {
-        "row_count": len(FIELD_ROWS),
+        "row_count": len(FIELD_ROWS) + 1,
+        "mmsi_guard_row": 1,
         "message_types": sorted({row["message_type"] for row in FIELD_ROWS}),
         "registry_bands": sorted(bands),
     }
 
 
 def export_flat(limit: int | None = None) -> list[dict]:
-    rows = list(FIELD_ROWS)
+    rows = registry_with_guard()
     if limit is not None:
         rows = rows[: int(limit)]
     return rows
